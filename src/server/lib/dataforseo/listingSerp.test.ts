@@ -57,4 +57,49 @@ describe("listing SERP", () => {
     });
     expect(response.billing.costUsd).toBe(0.006);
   });
+
+  it("rebuilds the real address from the breadcrumb of a Google redirect link", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn<typeof fetch>().mockResolvedValue(
+        Response.json({
+          status_code: 20000,
+          tasks: [
+            {
+              status_code: 20000,
+              status_message: "Ok.",
+              path: ["v3", "serp", "google", "organic", "live", "advanced"],
+              cost: 0.002,
+              result: [
+                {
+                  items: [
+                    {
+                      type: "organic",
+                      url: "https://google.com/goto?url=CAES123",
+                      domain: "google.com",
+                      breadcrumb: "https://www.zillow.com › Alabama › Hoover",
+                      title:
+                        "Jeremy Galloway - Real Estate Agent in Hoover, AL",
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      ),
+    );
+
+    const response = await fetchListingSerp({
+      keyword: '"Jeremy Galloway" Hoover',
+      locationCode: 2840,
+      languageCode: "en",
+      depth: 10,
+    });
+
+    expect(response.data.items[0]).toMatchObject({
+      url: "https://www.zillow.com/alabama/hoover",
+      domain: "zillow.com",
+    });
+  });
 });
