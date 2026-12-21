@@ -1,0 +1,174 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { scanListingsTool } from "./listing-tools";
+import { makeToolContext } from "./tool-test-support";
+
+const mocks = vi.hoisted(() => ({
+  getAccessibleProject: vi.fn(),
+  live: vi.fn(),
+  put: vi.fn(),
+}));
+
+vi.mock("cloudflare:workers", () => ({
+  env: { R2: { put: mocks.put, list: vi.fn(), get: vi.fn() } },
+}));
+vi.mock("@/server/features/projects/services/ProjectService", () => ({
+  ProjectService: {
+    getAccessibleProject: mocks.getAccessibleProject,
+  },
+}));
+vi.mock("@/server/auth/repositories/AuthRepository", () => ({
+  AuthRepository: { getMembership: vi.fn() },
+}));
+vi.mock("@/server/lib/dataforseo", () => ({
+  createDataforseoClient: () => ({ serp: { listing: mocks.live } }),
+}));
+
+const nap = {
+  name: "Magic City Plumbing",
+  street: "100 Main Street, Suite 2",
+  postalCode: "35244",
+  city: "Hoover",
+  phone: "(205) 555-0142",
+  website: "https://magiccityplumbing.com",
+};
+
+const organic = (url: string, title: string, description: string) => ({
+  type: "organic",
+  url,
+  domain: new URL(url).hostname,
+  title,
+  description,
+});
+
+describe("scan_listings", () => {
+  beforeEach(() => {
+    mocks.getAccessibleProject.mockResolvedValue({
+      id: "project_1",
+      locationCode: 2840,
+      languageCode: "en",
+    });
+    const broad = '"Magic City Plumbing" Hoover';
+    mocks.live.mockImplementation(async ({ keyword }: { keyword: string }) => {
+      if (keyword.startsWith('"(205)')) throw new Error("Task failed");
+      return {
+        partial: keyword === broad,
+        items:
+          keyword === broad
+            ? [
+                organic(
+                  "https://www.yellowpages.com/hoover-al/mip/1",
+                  "Magic City Plumbing",
+                  "200 Oak Ave, Birmingham, AL 35203 (205) 555-0199",
+                ),
+                organic(
+                  "https://www.manta.com/a",
+                  "Magic City Plumbing Hoover",
+                  "100 Main St, Hoover, AL 35244",
+                ),
+                organic(
+                  "https://www.manta.com/b",
+                  "Magic City Plumbing LLC",
+                  "Plumber in Hoover",
+                ),
+                organic(
+                  "https://www.bbb.org/x",
+                  "Magic City Plumbing",
+                  "100 Main St, Ste 2, Hoover, AL 35244-1234, 205-555-0142",
+                ),
+                organic(
+                  "https://www.google.com/maps/place/Magic+City+Plumbing",
+                  "Magic City Plumbing",
+                  "Hoover, AL",
+                ),
+                organic(
+                  "https://www.google.com/search?q=magic+city+plumbing",
+                  "Magic City Plumbing - Google Search",
+                  "Results",
+                ),
+                organic(
+                  "https://magiccityplumbing.wixsite.com/home",
+                  "Magic City Plumbing",
+                  "Plumbing",
+                ),
+                organic(
+                  "https://plumbers-of-alabama.com/magic-city-plumbing",
+                  "Magic City Plumbing",
+                  "Alabama plumbers",
+                ),
+                organic(
+                  "https://magiccityplumbing.com/",
+                  "Magic City Plumbing",
+                  "Home",
+                ),
+              ]
+            : [],
+      };
+    });
+  });
+
+  it("returns the estimate without searching when no budget is approved", async () => {
+    const result = await scanListingsTool.handler(
+      { projectId: "project_1", nap },
+      makeToolContext(),
+    );
+    expect(mocks.live).not.toHaveBeenCalled();
+    expect(result.structuredContent).toHaveProperty("estimate.searches");
+  });
+
+  it("finds wrong data, duplicates, old sites and unlisted portals", async () => {
+    const result = await scanListingsTool.handler(
+      { projectId: "project_1", nap, maxCostUsd: 5 },
+      makeToolContext(),
+    );
+
+    const { scan } = z
+      .object({
+        scan: z.object({
+          rows: z.array(
+            z.object({
+              portalId: z.string(),
+              status: z.string(),
+              mismatches: z.array(z.string()),
+            }),
+          ),
+          otherSites: z.array(z.string()),
+          unlistedHosts: z.array(z.string()),
+          searchNotes: z.array(
+            z.object({
+              keyword: z.string(),
+              status: z.string(),
+              message: z.string().optional(),
+            }),
+          ),
+        }),
+      })
+      .parse(result.structuredContent);
+    const byPortal = Object.fromEntries(
+      scan.rows.map((row) => [row.portalId, row]),
+    );
+    expect(byPortal.yellowpages).toMatchObject({
+      status: "deviating",
+      mismatches: ["phone", "postalCode", "street"],
+    });
+    expect(byPortal.manta).toMatchObject({ status: "duplicate" });
+    expect(byPortal.bbb).toMatchObject({ status: "correct" });
+    expect(byPortal["google-business-profile"]).toMatchObject({
+      // The google.com/search result must not count as a second entry.
+      status: "unverified",
+    });
+    expect(byPortal.yelp).toMatchObject({ status: "not_found" });
+    expect(scan.otherSites).toEqual([
+      "https://magiccityplumbing.wixsite.com/home",
+    ]);
+    expect(scan.unlistedHosts).toEqual([
+      "google.com",
+      "plumbers-of-alabama.com",
+    ]);
+    expect(scan.searchNotes).toEqual([
+      { keyword: '"Magic City Plumbing" Hoover', status: "partial" },
+      { keyword: '"(205) 555-0142"', status: "failed", message: "Task failed" },
+    ]);
+    expect(mocks.put).toHaveBeenCalledOnce();
+  });
+});

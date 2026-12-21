@@ -36,7 +36,7 @@ export const localLookupSchema = localProjectSchema.extend({
 });
 export const MAX_LOCAL_KEYWORDS = 20;
 export const MAX_LOCAL_KEYWORD_LENGTH = 120;
-const localKeywordsSchema = z
+export const localKeywordsSchema = z
   .array(z.string().trim().min(1).max(MAX_LOCAL_KEYWORD_LENGTH))
   .max(MAX_LOCAL_KEYWORDS);
 export const updateLocalKeywordsSchema = localTrackerIdSchema.extend({
@@ -44,7 +44,8 @@ export const updateLocalKeywordsSchema = localTrackerIdSchema.extend({
 });
 export const localGridSizeSchema = z.union([z.literal(3), z.literal(5)]);
 const localAreaShape = {
-  gridSize: localGridSizeSchema,
+  // Fork (ypsum): finer grids up to 9×9, like Local Falcon's dense scans.
+  gridSize: z.union([z.literal(3), z.literal(5), z.literal(7), z.literal(9)]),
   spacingKm: z.number().min(0.25).max(10),
 };
 export const createLocalTrackerSchema = localProjectSchema.extend({

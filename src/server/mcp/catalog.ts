@@ -138,6 +138,18 @@ import {
   deleteSiteAuditTool,
   listSiteAuditsTool,
 } from "@/server/mcp/tools/site-audit-cleanup-tools";
+import { getKeywordOpportunitiesTool } from "@/server/mcp/tools/get-keyword-opportunities";
+import {
+  createLocalTrackerTool,
+  getLocalTrackerTool,
+  listLocalTrackersTool,
+  startLocalCheckTool,
+} from "@/server/mcp/tools/local-tracker-tools";
+import {
+  getListingScanTool,
+  listListingPortalsTool,
+  scanListingsTool,
+} from "@/server/mcp/tools/listing-tools";
 import { whoamiTool } from "@/server/mcp/tools/whoami";
 import { explorePromptTool } from "@/server/mcp/tools/explore-prompt";
 
@@ -240,6 +252,14 @@ export function registerOpenSeoTools(
   register(removeRankTrackingKeywordsTool);
   register(pinRankTrackingKeywordsTool);
   register(estimateRankTrackerCostTool);
+  register(getKeywordOpportunitiesTool);
+  register(listLocalTrackersTool);
+  register(createLocalTrackerTool);
+  register(getLocalTrackerTool);
+  register(startLocalCheckTool);
+  register(listListingPortalsTool);
+  register(scanListingsTool);
+  register(getListingScanTool);
   register(runRankTrackerTool);
   register(setRankTrackerScheduleTool);
   register(archiveRankTrackerTool);

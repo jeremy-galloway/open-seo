@@ -1,5 +1,7 @@
+/* eslint-disable max-lines -- the listing check search pushes this file just over the limit */
 import { timeSearch } from "@/server/lib/searchTiming";
 import type { CreditFeature } from "@/shared/billing-credit-features";
+import { fetchListingSerp } from "@/server/lib/dataforseo/listingSerp";
 import { creditsForProviderUsd } from "@/shared/billing";
 import {
   getOrCreateOrganizationCustomer,
@@ -220,6 +222,13 @@ export function createDataforseoClient(customer: BillingCustomerContext) {
       ),
     },
     serp: {
+      // The listing check's live Google search.
+      listing: meter(
+        customer,
+        fetchListingSerp,
+        dataforseoPricing.serp.listing,
+        "local_seo",
+      ),
       // Posts each query's search; one credit hold covers the batch, and each
       // query is placed and refused as its own hold would be (see
       // meterDataforseoCalls). DataForSEO bills task_post, collection is free.
