@@ -1,3 +1,4 @@
+import { fetchListingSerp } from "@/server/lib/dataforseo/listingSerp";
 import { LIGHTHOUSE_LIVE_USD } from "@/shared/audit-schedule";
 import {
   fetchBusinessListingsSearch,
@@ -177,6 +178,10 @@ function backlinksUsd(rows: number) {
   return BACKLINKS_TASK_USD + rows * BACKLINKS_ROW_USD;
 }
 
+// Live organic SERP rates, only the listing check uses them.
+const LIVE_SERP_PAGE_USD = 0.002;
+const LIVE_SERP_EXTRA_PAGE_USD = 0.0015;
+
 /**
  * One standard-queue organic SERP read with resolve_poisoned_results. SERP
  * endpoints bill per page of 10; a partial page is a full page.
@@ -261,6 +266,16 @@ export const dataforseoPricing = {
     relevantPages: priced(fetchRelevantPages, (input) => labsUsd(input.limit)),
   },
   serp: {
+    // The listing check's live search: $0.002 for the first page of 10
+    // results, $0.0015 for each more.
+    listing: priced(
+      fetchListingSerp,
+      (input) =>
+        (LIVE_SERP_PAGE_USD +
+          (Math.ceil(clampSerpDepth(input.depth) / 10) - 1) *
+            LIVE_SERP_EXTRA_PAGE_USD) *
+        serpKeywordCostMultiplier(input.keyword),
+    ),
     // High priority (priority 2) doubles the standard-queue rate; finalUrls
     // searches go on the standard queue.
     taskPost: priced(

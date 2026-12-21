@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- fork (ypsum): our additions push this upstream file just over the limit */
 import { readFileSync } from "node:fs";
 import type { Client, InValue } from "@libsql/client";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
@@ -117,7 +118,10 @@ beforeEach(async () => {
   );
 });
 
-async function trackerAndInput(gridSize: 3 | 5 = 3, keywords = ["bookstore"]) {
+async function trackerAndInput(
+  gridSize: 3 | 5 | 7 | 9 = 3,
+  keywords = ["bookstore"],
+) {
   const tracker = await LocalSeoService.createTracker(
     {
       projectId: customer.projectId,
@@ -167,7 +171,7 @@ async function searchedScan() {
 }
 
 describe("saved local SEO scans", () => {
-  it.each([3, 5] as const)(
+  it.each([3, 5, 7, 9] as const)(
     "checks all keywords once for grid width %s across repeated requests",
     async (gridSize) => {
       const { input } = await trackerAndInput(gridSize, [
