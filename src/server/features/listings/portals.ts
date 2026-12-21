@@ -10,6 +10,7 @@ export type ListingPortalGroup =
   | "directory"
   | "home-services"
   | "reviews"
+  | "real-estate"
   | "yours";
 
 export type ListingPortal = {
@@ -67,6 +68,11 @@ export const LISTING_PORTALS: ListingPortal[] = [
   portal("porch", "Porch", "home-services", "porch.com"),
   portal("networx", "Networx", "home-services", "networx.com"),
   portal("buildzoom", "BuildZoom", "home-services", "buildzoom.com"),
+  portal("zillow", "Zillow", "real-estate", "zillow.com"),
+  portal("realtor", "Realtor.com", "real-estate", "realtor.com"),
+  portal("homes", "Homes.com", "real-estate", "homes.com"),
+  portal("redfin", "Redfin", "real-estate", "redfin.com"),
+  portal("trulia", "Trulia", "real-estate", "trulia.com"),
   portal("trustpilot", "Trustpilot", "reviews", "trustpilot.com"),
   portal(
     "alabamahvacdirectory",
