@@ -26,7 +26,7 @@ vi.mock("@/server/lib/dataforseo", () => ({
 
 const nap = {
   name: "Magic City Plumbing",
-  street: "100 Main Street, Suite 2",
+  street: "100 Chase Park S #128",
   postalCode: "35244",
   city: "Hoover",
   phone: "(205) 555-0142",
@@ -64,7 +64,7 @@ describe("scan_listings", () => {
                 organic(
                   "https://www.manta.com/a",
                   "Magic City Plumbing Hoover",
-                  "100 Main St, Hoover, AL 35244",
+                  "100 Chase Park S, Hoover, AL 35244",
                 ),
                 organic(
                   "https://www.manta.com/b",
@@ -74,7 +74,7 @@ describe("scan_listings", () => {
                 organic(
                   "https://www.bbb.org/x",
                   "Magic City Plumbing",
-                  "100 Main St, Ste 2, Hoover, AL 35244-1234, 205-555-0142",
+                  "100 Chase Park South Ste 128, Hoover, AL 35244-1234, 205-555-0142",
                 ),
                 organic(
                   "https://www.google.com/maps/place/Magic+City+Plumbing",
