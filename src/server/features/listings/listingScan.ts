@@ -72,9 +72,9 @@ const PHONE_PATTERN =
   /(?:\+?1[\s.-]*)?(?:\(\d{3}\)|\b\d{3})[\s.-]*\d{3}[\s.-]*\d{4}\b/g;
 const ZIP_PATTERN = /\b\d{5}(?:-\d{4})?\b/g;
 const STREET_SUFFIX =
-  "street|st|avenue|ave|road|rd|drive|dr|lane|ln|boulevard|blvd|court|ct|way|place|pl|parkway|pkwy|circle|cir|highway|hwy|trail|trl";
+  "street|st|avenue|ave|road|rd|drive|dr|lane|ln|boulevard|blvd|court|ct|way|place|pl|parkway|pkwy|circle|cir|highway|hwy|trail|trl|park|plaza|square|sq|loop|crossing|xing|pike|terrace|ter";
 const STREET_PATTERN = new RegExp(
-  `\\b\\d{1,6}\\s+(?:[\\p{L}\\d.'-]+\\s+){0,4}?(?:${STREET_SUFFIX})\\b`,
+  `\\b\\d{1,6}\\s+(?:[\\p{L}\\d.'-]+\\s+){0,4}?(?:${STREET_SUFFIX})\\b(?:\\.?\\s+(?:north|south|east|west|[nsew]\\b\\.?))?`,
   "giu",
 );
 const STREET_WORDS: Record<string, string> = {
@@ -163,8 +163,12 @@ function compareToNap(text: string, nap: Nap) {
   const streets = (text.match(STREET_PATTERN) ?? []).map(streetKey);
   if (streets.length > 0) {
     checked++;
-    // Drop a suite or unit after the comma.
-    if (!streets.includes(streetKey(nap.street.split(",")[0])))
+    // Drop a suite or unit ("#128", "Suite 2", ", Ste 2").
+    if (
+      !streets.includes(
+        streetKey(nap.street.split(/,|#|\b(?:suite|ste|unit|apt)\b/i)[0]),
+      )
+    )
       mismatches.push("street");
   }
   return { mismatches, checked };
