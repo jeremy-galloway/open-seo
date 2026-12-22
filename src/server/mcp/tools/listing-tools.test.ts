@@ -89,12 +89,17 @@ describe("scan_listings", () => {
                 organic(
                   "https://magiccityplumbing.wixsite.com/home",
                   "Magic City Plumbing",
-                  "Plumbing",
+                  "Plumbing in Hoover, AL",
+                ),
+                organic(
+                  "https://nextdoor.com/pages/magic-city-plumbing-dallas",
+                  "Magic City Plumbing",
+                  "Dallas, TX",
                 ),
                 organic(
                   "https://plumbers-of-alabama.com/magic-city-plumbing",
                   "Magic City Plumbing",
-                  "Alabama plumbers",
+                  "Hoover plumbers",
                 ),
                 organic(
                   "https://magiccityplumbing.com/",
@@ -158,13 +163,12 @@ describe("scan_listings", () => {
       status: "unverified",
     });
     expect(byPortal.yelp).toMatchObject({ status: "not_found" });
+    // Same name, other city: not this business.
+    expect(byPortal.nextdoor).toMatchObject({ status: "not_found" });
     expect(scan.otherSites).toEqual([
       "https://magiccityplumbing.wixsite.com/home",
     ]);
-    expect(scan.unlistedHosts).toEqual([
-      "google.com",
-      "plumbers-of-alabama.com",
-    ]);
+    expect(scan.unlistedHosts).toEqual(["plumbers-of-alabama.com"]);
     expect(scan.searchNotes).toEqual([
       { keyword: '"Magic City Plumbing" Hoover', status: "partial" },
       { keyword: '"(205) 555-0142"', status: "failed", message: "Task failed" },

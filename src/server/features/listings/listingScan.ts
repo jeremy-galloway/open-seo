@@ -174,19 +174,35 @@ function compareToNap(text: string, nap: Nap) {
   return { mismatches, checked };
 }
 
+/**
+ * A result counts as this business when it shows its phone or street, or
+ * carries its name together with its city or ZIP. A name alone matches other
+ * people and businesses that share it.
+ */
 function mentionsBusiness(item: SerpLiveItem, nap: Nap) {
   const text = `${item.title ?? ""} ${item.description ?? ""} ${item.url ?? ""}`;
+  const phones = (text.match(PHONE_PATTERN) ?? []).map(phoneDigits);
+  if (phones.includes(phoneDigits(nap.phone))) return true;
+  const streetOnNap = streetKey(
+    nap.street.split(/,|#|\b(?:suite|ste|unit|apt)\b/i)[0],
+  );
+  if ((text.match(STREET_PATTERN) ?? []).map(streetKey).includes(streetOnNap))
+    return true;
+  const flat = compact(text);
   return (
-    compact(text).includes(compact(nap.name)) ||
-    (text.match(PHONE_PATTERN) ?? [])
-      .map(phoneDigits)
-      .includes(phoneDigits(nap.phone))
+    flat.includes(compact(nap.name)) &&
+    (flat.includes(compact(nap.city)) ||
+      flat.includes(nap.postalCode.slice(0, 5)))
   );
 }
 
 function plannedQueries(nap: Nap, portals: ListingPortal[]) {
   const broad = [
-    { keyword: `"${nap.name}" ${nap.city}`, depth: BROAD_DEPTH },
+    {
+      keyword: `"${nap.name}" ${nap.city}`,
+      fallback: `${nap.name} ${nap.city} ${nap.postalCode.slice(0, 5)}`,
+      depth: BROAD_DEPTH,
+    },
     { keyword: `"${nap.phone}"`, depth: PHONE_DEPTH },
   ];
   const site: { keyword: string; depth: number; portals: ListingPortal[] }[] =
@@ -267,7 +283,11 @@ export async function scanListings(
     status: "partial" | "failed";
     message?: string;
   }[] = [];
-  const search = async (query: { keyword: string; depth: number }) => {
+  const search = async (query: {
+    keyword: string;
+    depth: number;
+    fallback?: string;
+  }): Promise<SerpLiveItem[]> => {
     try {
       const { items, partial } = await client.serp.listing({
         keyword: query.keyword,
@@ -284,6 +304,10 @@ export async function scanListings(
         status: "failed",
         message: error instanceof Error ? error.message : String(error),
       });
+      // Some exact-phrase queries fail on the provider every time: try the
+      // looser spelling once.
+      if (query.fallback)
+        return search({ keyword: query.fallback, depth: query.depth });
       return [];
     }
   };
