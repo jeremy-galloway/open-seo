@@ -119,11 +119,15 @@ describe("scan_listings", () => {
   });
 
   it("marks portals as not checked when their site search fails", async () => {
+    vi.useFakeTimers();
     mocks.live.mockRejectedValue(new Error("Internal Server Error"));
-    const result = await scanListingsTool.handler(
+    const run = scanListingsTool.handler(
       { projectId: "project_1", nap, maxCostUsd: 5 },
       makeToolContext(),
     );
+    await vi.advanceTimersByTimeAsync(120_000);
+    const result = await run;
+    vi.useRealTimers();
     const { scan } = z
       .object({
         scan: z.object({
@@ -245,6 +249,67 @@ describe("scan_listings", () => {
       false,
     );
     expect(scan.rows.length).toBeGreaterThan(0);
+  });
+
+  it("retries a provider error once after a wait and keeps the result", async () => {
+    vi.useFakeTimers();
+    try {
+      const broad = '"Magic City Plumbing" Hoover';
+      let tries = 0;
+      mocks.live.mockImplementation(
+        async ({ keyword }: { keyword: string }) => {
+          if (keyword === broad && tries++ === 0)
+            throw new Error("Internal SE Server Error.");
+          return { partial: false, items: [] };
+        },
+      );
+      const run = scanListingsTool.handler(
+        { projectId: "project_1", nap, maxCostUsd: 5 },
+        makeToolContext(),
+      );
+      await vi.advanceTimersByTimeAsync(10_000);
+      const result = await run;
+      const { scan } = z
+        .object({
+          scan: z.object({
+            searchNotes: z.array(z.object({ keyword: z.string() })),
+            summary: z.object({ notChecked: z.number() }),
+          }),
+        })
+        .parse(result.structuredContent);
+      expect(tries).toBe(2);
+      expect(scan.searchNotes).toEqual([]);
+      expect(scan.summary.notChecked).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("does not start a retry that would pass the approved cap", async () => {
+    vi.useFakeTimers();
+    try {
+      mocks.live.mockImplementation(async () => {
+        throw new Error("Internal SE Server Error.");
+      });
+      const estimate = await scanListingsTool.handler(
+        { projectId: "project_1", nap },
+        makeToolContext(),
+      );
+      const { estimate: e } = z
+        .object({ estimate: z.object({ costUsd: z.number() }) })
+        .parse(estimate.structuredContent);
+      const run = scanListingsTool.handler(
+        { projectId: "project_1", nap, maxCostUsd: e.costUsd },
+        makeToolContext(),
+      );
+      await vi.advanceTimersByTimeAsync(60_000);
+      await run;
+      // Failed searches are not billed, so the guard allows the 4 retries but no more.
+      const retriedOnce = mocks.live.mock.calls.length;
+      expect(retriedOnce).toBeLessThanOrEqual(1 + 1 + 6 + 4 + 8);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("finds wrong data, duplicates, old sites and unlisted portals", async () => {
