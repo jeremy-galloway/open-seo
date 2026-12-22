@@ -12,6 +12,16 @@ import { createDataforseoClient } from "@/server/lib/dataforseo";
 import { dataforseoPricing } from "@/server/lib/dataforseo/pricing";
 import type { ListingSerpItem as SerpLiveItem } from "@/server/lib/dataforseo/listingSerp";
 import { AppError } from "@/server/lib/errors";
+import { readSiteNap } from "@/server/features/listings/siteNap";
+import {
+  PHONE_PATTERN,
+  ZIP_PATTERN,
+  phoneDigits,
+  streetKey,
+  streetsIn,
+  streetWithoutUnit,
+  withoutPhones,
+} from "@/server/features/listings/napPatterns";
 import {
   portalsForGroups,
   type ListingPortal,
@@ -29,20 +39,32 @@ const SITE_DEPTH = 20;
 /** Portals per `site:` search; keeps the query well under Google's 32 words. */
 const SITES_PER_QUERY = 6;
 
+/**
+ * What the caller knows about the business. Only the website is needed: the
+ * rest is read from the site (see siteNap.ts) and shown for confirmation. Any
+ * field given here wins over what the site says.
+ */
 export const napSchema = z.object({
-  name: z.string().trim().min(2).max(200),
-  street: z.string().trim().min(2).max(200),
+  name: z.string().trim().min(2).max(200).optional(),
+  street: z.string().trim().min(2).max(200).optional(),
   postalCode: z
     .string()
     .trim()
     .regex(/^\d{5}(-\d{4})?$/)
+    .optional()
     .describe("US ZIP code, 5 digits or ZIP+4."),
-  city: z.string().trim().min(2).max(100),
-  phone: z.string().trim().min(5).max(40),
+  city: z.string().trim().min(2).max(100).optional(),
+  phone: z.string().trim().min(5).max(40).optional(),
   website: z.string().trim().max(300).optional(),
 });
 
-type Nap = z.infer<typeof napSchema>;
+export type NapInput = z.infer<typeof napSchema>;
+
+/**
+ * The business as the scan compares against. Only the name is certain; a
+ * field that is missing is left out of the comparison instead of failing.
+ */
+export type Nap = Omit<NapInput, "name"> & { name: string };
 
 type Field = "phone" | "postalCode" | "street";
 type Status =
@@ -61,53 +83,6 @@ type Entry = {
 
 const compact = (text: string) =>
   text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
-
-/** US numbers to ten digits: a leading country code 1 is dropped. */
-function phoneDigits(text: string) {
-  const digits = text.replace(/\D/g, "");
-  return digits.length === 11 && digits.startsWith("1")
-    ? digits.slice(1)
-    : digits;
-}
-
-const PHONE_PATTERN =
-  /(?:\+?1[\s.-]*)?(?:\(\d{3}\)|\b\d{3})[\s.-]*\d{3}[\s.-]*\d{4}\b/g;
-const ZIP_PATTERN = /\b\d{5}(?:-\d{4})?\b/g;
-const STREET_SUFFIX =
-  "street|st|avenue|ave|road|rd|drive|dr|lane|ln|boulevard|blvd|court|ct|way|place|pl|parkway|pkwy|circle|cir|highway|hwy|trail|trl|park|plaza|square|sq|loop|crossing|xing|pike|terrace|ter";
-const STREET_PATTERN = new RegExp(
-  `\\b\\d{1,6}\\s+(?:[\\p{L}\\d.'-]+\\s+){0,4}?(?:${STREET_SUFFIX})\\b(?:\\.?\\s+(?:north|south|east|west|[nsew]\\b\\.?))?`,
-  "giu",
-);
-const STREET_WORDS: Record<string, string> = {
-  street: "st",
-  avenue: "ave",
-  road: "rd",
-  drive: "dr",
-  lane: "ln",
-  boulevard: "blvd",
-  court: "ct",
-  place: "pl",
-  parkway: "pkwy",
-  circle: "cir",
-  highway: "hwy",
-  trail: "trl",
-  north: "n",
-  south: "s",
-  east: "e",
-  west: "w",
-};
-
-/** "123 North Main Street" and "123 N. Main St" give the same key. */
-function streetKey(street: string) {
-  return street
-    .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s]+/gu, " ")
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((word) => STREET_WORDS[word] ?? word)
-    .join("");
-}
 
 function hostOf(url: string) {
   try {
@@ -152,25 +127,23 @@ function compareToNap(text: string, nap: Nap) {
   const mismatches: Field[] = [];
   let checked = 0;
   const phones = (text.match(PHONE_PATTERN) ?? []).map(phoneDigits);
-  if (phones.length > 0) {
+  if (nap.phone && phones.length > 0) {
     checked++;
     if (!phones.includes(phoneDigits(nap.phone))) mismatches.push("phone");
   }
-  const zips = (text.match(ZIP_PATTERN) ?? []).map((zip) => zip.slice(0, 5));
-  if (zips.length > 0) {
+  const noPhones = withoutPhones(text);
+  const zips = (noPhones.match(ZIP_PATTERN) ?? []).map((zip) =>
+    zip.slice(0, 5),
+  );
+  if (nap.postalCode && zips.length > 0) {
     checked++;
     if (!zips.includes(nap.postalCode.slice(0, 5)))
       mismatches.push("postalCode");
   }
-  const streets = (text.match(STREET_PATTERN) ?? []).map(streetKey);
-  if (streets.length > 0) {
+  const streets = streetsIn(text).map(streetKey);
+  if (nap.street && streets.length > 0) {
     checked++;
-    // Drop a suite or unit ("#128", "Suite 2", ", Ste 2").
-    if (
-      !streets.includes(
-        streetKey(nap.street.split(/,|#|\b(?:suite|ste|unit|apt)\b/i)[0]),
-      )
-    )
+    if (!streets.includes(streetKey(streetWithoutUnit(nap.street))))
       mismatches.push("street");
   }
   return { mismatches, checked };
@@ -179,34 +152,40 @@ function compareToNap(text: string, nap: Nap) {
 /**
  * A result counts as this business when it shows its phone or street, or
  * carries its name together with its city or ZIP. A name alone matches other
- * people and businesses that share it.
+ * people and businesses that share it, so it only counts when the business
+ * has neither a city nor a ZIP to check against.
  */
 function mentionsBusiness(item: SerpLiveItem, nap: Nap) {
   const text = `${item.title ?? ""} ${item.description ?? ""} ${item.url ?? ""}`;
-  const phones = (text.match(PHONE_PATTERN) ?? []).map(phoneDigits);
-  if (phones.includes(phoneDigits(nap.phone))) return true;
-  const streetOnNap = streetKey(
-    nap.street.split(/,|#|\b(?:suite|ste|unit|apt)\b/i)[0],
-  );
-  if ((text.match(STREET_PATTERN) ?? []).map(streetKey).includes(streetOnNap))
-    return true;
+  if (nap.phone) {
+    const phones = (text.match(PHONE_PATTERN) ?? []).map(phoneDigits);
+    if (phones.includes(phoneDigits(nap.phone))) return true;
+  }
+  if (nap.street) {
+    const streetOnNap = streetKey(streetWithoutUnit(nap.street));
+    if (streetsIn(text).map(streetKey).includes(streetOnNap)) return true;
+  }
   const flat = compact(text);
+  if (!flat.includes(compact(nap.name))) return false;
+  const zip = nap.postalCode?.slice(0, 5);
+  if (!nap.city && !zip) return true;
   return (
-    flat.includes(compact(nap.name)) &&
-    (flat.includes(compact(nap.city)) ||
-      flat.includes(nap.postalCode.slice(0, 5)))
+    (nap.city !== undefined && flat.includes(compact(nap.city))) ||
+    (zip !== undefined && flat.includes(zip))
   );
 }
 
 function plannedQueries(nap: Nap, portals: ListingPortal[]) {
-  const broad = [
+  const where = [nap.city, nap.postalCode?.slice(0, 5)].filter(Boolean);
+  const broad: { keyword: string; depth: number; fallback?: string }[] = [
     {
-      keyword: `"${nap.name}" ${nap.city}`,
-      fallback: `${nap.name} ${nap.city} ${nap.postalCode.slice(0, 5)}`,
+      keyword: [`"${nap.name}"`, nap.city].filter(Boolean).join(" "),
+      fallback: [nap.name, ...where].join(" "),
       depth: BROAD_DEPTH,
     },
-    { keyword: `"${nap.phone}"`, depth: PHONE_DEPTH },
   ];
+  // Without a phone number there is nothing to look up by it.
+  if (nap.phone) broad.push({ keyword: `"${nap.phone}"`, depth: PHONE_DEPTH });
   const site: { keyword: string; depth: number; portals: ListingPortal[] }[] =
     [];
   for (let i = 0; i < portals.length; i += SITES_PER_QUERY) {
@@ -250,6 +229,38 @@ export function estimateListingScan(
     searches: broad.length + site.length,
     costUsd: Math.round(costUsd * 10000) / 10000,
   };
+}
+
+/**
+ * The business to check: what the caller gave, completed from the website.
+ * A field the caller passed always wins over what the site says.
+ */
+export async function resolveNap(input: NapInput, fetcher?: typeof fetch) {
+  const given: NapInput = Object.fromEntries(
+    Object.entries(input).filter(([, value]) => value !== undefined),
+  );
+  const wanted = ["name", "street", "postalCode", "city", "phone"] as const;
+  const needsSite = wanted.some((field) => !given[field]);
+  if (!needsSite || !given.website) return finishNap(given, [], []);
+  const { found, pagesRead } = await readSiteNap(given.website, fetcher);
+  const fromSite = wanted.filter((field) => !given[field] && found[field]);
+  const merged: NapInput = { ...given };
+  for (const field of fromSite) merged[field] = found[field];
+  return finishNap(merged, fromSite, pagesRead);
+}
+
+function finishNap(nap: NapInput, fromSite: string[], pagesRead: string[]) {
+  if (!nap.name)
+    throw new AppError(
+      "VALIDATION_ERROR",
+      nap.website
+        ? "The business name could not be read from the website. Pass nap.name."
+        : "Pass nap.website, or at least nap.name.",
+    );
+  const absent = (["street", "postalCode", "city", "phone"] as const).filter(
+    (field) => !nap[field],
+  );
+  return { nap: { ...nap, name: nap.name }, fromSite, pagesRead, absent };
 }
 
 const storedScanSchema = z

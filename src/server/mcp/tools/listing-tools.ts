@@ -4,6 +4,7 @@ import {
   estimateListingScan,
   getListingScan,
   napSchema,
+  resolveNap,
   scanListings,
 } from "@/server/features/listings/listingScan";
 import {
@@ -103,7 +104,7 @@ export const listListingPortalsTool = {
 const scanInput = {
   projectId: projectIdSchema,
   nap: napSchema.describe(
-    "The business as it should appear everywhere: name, street with number, ZIP code (postalCode), city, phone, website.",
+    "The business as it should appear everywhere. Only website is needed: name, street, ZIP code (postalCode), city and phone are read from the site and shown back for confirmation. Pass any field to override what the site says. A field that is neither passed nor found is left out of the comparison.",
   ),
   groups: groupsSchema,
   extraPortals: z
@@ -154,9 +155,10 @@ export const scanListingsTool = {
       args.projectId,
       `/p/${args.projectId}`,
     );
+    const { nap, fromSite, pagesRead, absent } = await resolveNap(args.nap);
     if (args.maxCostUsd == null) {
       const estimate = estimateListingScan(
-        args.nap,
+        nap,
         extraPortals,
         {
           locationCode: context.project.locationCode,
@@ -165,15 +167,18 @@ export const scanListingsTool = {
         args.groups as ListingPortalGroup[] | undefined,
       );
       return mcpResponse({
-        text: `Scanning ${estimate.portals} portals takes up to ${estimate.searches} Google searches, at most $${estimate.costUsd}. Retry with maxCostUsd after the user approves.`,
+        text: [
+          describeNap(nap, fromSite, pagesRead, absent),
+          `Scanning ${estimate.portals} portals takes up to ${estimate.searches} Google searches, at most ${estimate.costUsd}. Retry with maxCostUsd after the user approves.`,
+        ].join("\n"),
         meta,
-        structuredContent: { estimate },
+        structuredContent: { estimate, nap, readFromSite: fromSite },
       });
     }
     const scan = await scanListings(
       {
         projectId: args.projectId,
-        nap: args.nap,
+        nap,
         extraPortals,
         groups: args.groups as ListingPortalGroup[] | undefined,
         maxCostUsd: args.maxCostUsd,
@@ -189,6 +194,32 @@ export const scanListingsTool = {
     });
   }),
 };
+
+function describeNap(
+  nap: Awaited<ReturnType<typeof resolveNap>>["nap"],
+  fromSite: string[],
+  pagesRead: string[],
+  absent: string[],
+) {
+  const shown = [
+    `name: ${nap.name}`,
+    nap.street ? `street: ${nap.street}` : null,
+    nap.city ? `city: ${nap.city}` : null,
+    nap.postalCode ? `ZIP: ${nap.postalCode}` : null,
+    nap.phone ? `phone: ${nap.phone}` : null,
+  ].filter(Boolean);
+  return [
+    `Checking against: ${shown.join(" | ")}`,
+    fromSite.length > 0
+      ? `Read from ${pagesRead.join(", ")}: ${fromSite.join(", ")}. Confirm these are right, or pass them in nap to override.`
+      : null,
+    absent.length > 0
+      ? `Not known, so left out of the comparison: ${absent.join(", ")}.`
+      : null,
+  ]
+    .filter(Boolean)
+    .join("\n");
+}
 
 function renderScan(scan: Awaited<ReturnType<typeof scanListings>>) {
   const found = scan.rows.filter((row) => row.status !== "not_found");
