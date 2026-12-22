@@ -1,3 +1,4 @@
+/* eslint-disable max-lines -- fork (ypsum): the listing scan is one cohesive module */
 // Directory listing check, ported from ypsum/open-seo and switched to US data. For one business (name, address,
 // phone, website) it finds the business's entries on the portals of
 // LISTING_PORTALS through Google results and classifies each portal as
@@ -12,8 +13,9 @@ import { dataforseoPricing } from "@/server/lib/dataforseo/pricing";
 import type { ListingSerpItem as SerpLiveItem } from "@/server/lib/dataforseo/listingSerp";
 import { AppError } from "@/server/lib/errors";
 import {
-  LISTING_PORTALS,
+  portalsForGroups,
   type ListingPortal,
+  type ListingPortalGroup,
 } from "@/server/features/listings/portals";
 
 const PREFIX = "listings/";
@@ -235,8 +237,9 @@ export function estimateListingScan(
     locationCode: DEFAULT_LOCATION_CODE,
     languageCode: DEFAULT_LANGUAGE_CODE,
   },
+  groups?: ListingPortalGroup[],
 ) {
-  const portals = [...LISTING_PORTALS, ...extraPortals];
+  const portals = [...portalsForGroups(groups), ...extraPortals];
   const { broad, site } = plannedQueries(nap, portals);
   const costUsd = [...broad, ...site].reduce(
     (sum, q) => sum + usdFor(q, market),
@@ -261,20 +264,29 @@ export async function scanListings(
     maxCostUsd: number;
     locationCode: number;
     languageCode: string;
+    groups?: ListingPortalGroup[];
   },
   billingCustomer: BillingCustomerContext,
 ) {
-  const estimate = estimateListingScan(input.nap, input.extraPortals, {
-    locationCode: input.locationCode,
-    languageCode: input.languageCode,
-  });
+  const estimate = estimateListingScan(
+    input.nap,
+    input.extraPortals,
+    {
+      locationCode: input.locationCode,
+      languageCode: input.languageCode,
+    },
+    input.groups,
+  );
   if (estimate.costUsd > input.maxCostUsd) {
     throw new AppError(
       "VALIDATION_ERROR",
       `This scan costs up to $${estimate.costUsd} (${estimate.searches} searches). Show this to the user and retry with maxCostUsd set to the approved amount.`,
     );
   }
-  const portals = [...LISTING_PORTALS, ...(input.extraPortals ?? [])];
+  const portals = [
+    ...portalsForGroups(input.groups),
+    ...(input.extraPortals ?? []),
+  ];
   const client = createDataforseoClient(billingCustomer);
   // One failed or partial search must not sink the scan: keep what came
   // back and say which search was incomplete.

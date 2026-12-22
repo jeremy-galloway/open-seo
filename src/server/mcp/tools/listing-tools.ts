@@ -6,7 +6,12 @@ import {
   napSchema,
   scanListings,
 } from "@/server/features/listings/listingScan";
-import { LISTING_PORTALS } from "@/server/features/listings/portals";
+import {
+  DEFAULT_PORTAL_GROUPS,
+  INDUSTRY_PORTAL_GROUPS,
+  LISTING_PORTALS,
+  type ListingPortalGroup,
+} from "@/server/features/listings/portals";
 import { buildProjectMeta } from "@/server/mcp/context";
 import { mcpResponse } from "@/server/mcp/formatters";
 import {
@@ -15,6 +20,23 @@ import {
 } from "@/server/mcp/output-schemas";
 import { withMcpProjectAuth } from "@/server/mcp/project-auth";
 import { projectIdSchema } from "@/server/mcp/schemas";
+
+const groupsSchema = z
+  .array(
+    z.enum([
+      "core",
+      "trust",
+      "directory",
+      "reviews",
+      "real-estate",
+      "home-services",
+    ]),
+  )
+  .min(1)
+  .optional()
+  .describe(
+    "Portal groups to check. Default: core, trust, directory and reviews (any business). Add real-estate for realtors and real estate vendors, home-services for trades. Use list_listing_portals to see each group.",
+  );
 
 const extraPortalSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -55,10 +77,23 @@ export const listListingPortalsTool = {
   },
   handler: withMcpProjectAuth(async (args: { projectId: string }, context) =>
     mcpResponse({
-      text: LISTING_PORTALS.map(
-        (portal) =>
-          `- ${portal.name} (${portal.group}): ${portal.domains.join(", ")}`,
-      ).join("\n"),
+      text: [
+        "Checked by default (any business):",
+        ...LISTING_PORTALS.filter((portal) =>
+          DEFAULT_PORTAL_GROUPS.includes(portal.group),
+        ).map(
+          (portal) =>
+            `- ${portal.name} (${portal.group}): ${portal.domains.join(", ")}`,
+        ),
+        "",
+        "Optional, only when you pass the group in groups:",
+        ...LISTING_PORTALS.filter((portal) =>
+          INDUSTRY_PORTAL_GROUPS.includes(portal.group),
+        ).map(
+          (portal) =>
+            `- ${portal.name} (${portal.group}): ${portal.domains.join(", ")}`,
+        ),
+      ].join("\n"),
       meta: buildProjectMeta(context, args.projectId, `/p/${args.projectId}`),
       structuredContent: { portals: LISTING_PORTALS },
     }),
@@ -70,6 +105,7 @@ const scanInput = {
   nap: napSchema.describe(
     "The business as it should appear everywhere: name, street with number, ZIP code (postalCode), city, phone, website.",
   ),
+  groups: groupsSchema,
   extraPortals: z
     .array(extraPortalSchema)
     .max(30)
@@ -119,10 +155,15 @@ export const scanListingsTool = {
       `/p/${args.projectId}`,
     );
     if (args.maxCostUsd == null) {
-      const estimate = estimateListingScan(args.nap, extraPortals, {
-        locationCode: context.project.locationCode,
-        languageCode: context.project.languageCode,
-      });
+      const estimate = estimateListingScan(
+        args.nap,
+        extraPortals,
+        {
+          locationCode: context.project.locationCode,
+          languageCode: context.project.languageCode,
+        },
+        args.groups as ListingPortalGroup[] | undefined,
+      );
       return mcpResponse({
         text: `Scanning ${estimate.portals} portals takes up to ${estimate.searches} Google searches, at most $${estimate.costUsd}. Retry with maxCostUsd after the user approves.`,
         meta,
@@ -134,6 +175,7 @@ export const scanListingsTool = {
         projectId: args.projectId,
         nap: args.nap,
         extraPortals,
+        groups: args.groups as ListingPortalGroup[] | undefined,
         maxCostUsd: args.maxCostUsd,
         locationCode: context.project.locationCode,
         languageCode: context.project.languageCode,

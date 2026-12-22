@@ -10,8 +10,7 @@ export type ListingPortalGroup =
   | "directory"
   | "home-services"
   | "reviews"
-  | "real-estate"
-  | "yours";
+  | "real-estate";
 
 export type ListingPortal = {
   id: string;
@@ -74,10 +73,28 @@ export const LISTING_PORTALS: ListingPortal[] = [
   portal("redfin", "Redfin", "real-estate", "redfin.com"),
   portal("trulia", "Trulia", "real-estate", "trulia.com"),
   portal("trustpilot", "Trustpilot", "reviews", "trustpilot.com"),
-  portal(
-    "alabamahvacdirectory",
-    "Alabama HVAC Directory (yours)",
-    "yours",
-    "alabamahvacdirectory.com",
-  ),
 ];
+
+/** Groups every business is checked against, whatever its industry. */
+export const DEFAULT_PORTAL_GROUPS: ListingPortalGroup[] = [
+  "core",
+  "trust",
+  "directory",
+  "reviews",
+];
+
+/** Industry groups, checked only when the caller asks for them. */
+export const INDUSTRY_PORTAL_GROUPS: ListingPortalGroup[] = [
+  "real-estate",
+  "home-services",
+];
+
+/**
+ * The portals for the requested groups. With none given, only the universal
+ * groups: industry portals (Zillow, Angi ...) never apply by default.
+ */
+export function portalsForGroups(
+  groups: ListingPortalGroup[] = DEFAULT_PORTAL_GROUPS,
+) {
+  return LISTING_PORTALS.filter((entry) => groups.includes(entry.group));
+}
