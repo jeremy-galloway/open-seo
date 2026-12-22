@@ -5,6 +5,7 @@ import { scanListingsTool } from "./listing-tools";
 import { makeToolContext } from "./tool-test-support";
 
 const mocks = vi.hoisted(() => ({
+  fetchText: vi.fn(),
   getAccessibleProject: vi.fn(),
   live: vi.fn(),
   put: vi.fn(),
@@ -21,26 +22,13 @@ vi.mock("@/server/features/projects/services/ProjectService", () => ({
 vi.mock("@/server/auth/repositories/AuthRepository", () => ({
   AuthRepository: { getMembership: vi.fn() },
 }));
+vi.mock("@/server/lib/scrape", () => ({ fetchText: mocks.fetchText }));
+vi.mock("@/server/lib/audit/url-policy", () => ({
+  normalizeAndValidateStartUrl: async (url: string) => url,
+}));
 vi.mock("@/server/lib/dataforseo", () => ({
   createDataforseoClient: () => ({ serp: { listing: mocks.live } }),
 }));
-
-const servePages = (pages: Record<string, string>, fallback: string) => {
-  const serve: typeof fetch = (input) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    return Promise.resolve(
-      new Response(pages[new URL(url).pathname] ?? fallback, {
-        headers: { "content-type": "text/html" },
-      }),
-    );
-  };
-  return serve;
-};
 
 const nap = {
   name: "Magic City Plumbing",
@@ -201,7 +189,7 @@ describe("scan_listings", () => {
 
   it("starts from the website alone, reads the rest and asks for confirmation", async () => {
     const page = `<title>Magic City Plumbing</title><script type="application/ld+json">{"@type":"Plumber","name":"Magic City Plumbing","telephone":"(205) 555-0142","address":{"streetAddress":"100 Chase Park S","addressLocality":"Hoover","postalCode":"35244"}}</script>`;
-    vi.stubGlobal("fetch", servePages({}, page));
+    mocks.fetchText.mockResolvedValue(page);
     try {
       const result = await scanListingsTool.handler(
         {
@@ -230,7 +218,6 @@ describe("scan_listings", () => {
         expect.arrayContaining(["name", "street", "phone"]),
       );
     } finally {
-      vi.unstubAllGlobals();
     }
   });
 
