@@ -72,7 +72,9 @@ type Status =
   | "deviating"
   | "duplicate"
   | "unverified"
-  | "not_found";
+  | "not_found"
+  /** Its `site:` search failed, so absence proves nothing. */
+  | "not_checked";
 
 type Entry = {
   url: string;
@@ -186,8 +188,12 @@ function plannedQueries(nap: Nap, portals: ListingPortal[]) {
   ];
   // Without a phone number there is nothing to look up by it.
   if (nap.phone) broad.push({ keyword: `"${nap.phone}"`, depth: PHONE_DEPTH });
-  const site: { keyword: string; depth: number; portals: ListingPortal[] }[] =
-    [];
+  const site: {
+    keyword: string;
+    depth: number;
+    fallback?: string;
+    portals: ListingPortal[];
+  }[] = [];
   for (let i = 0; i < portals.length; i += SITES_PER_QUERY) {
     const chunk = portals.slice(i, i + SITES_PER_QUERY);
     const sites = chunk
@@ -196,6 +202,7 @@ function plannedQueries(nap: Nap, portals: ListingPortal[]) {
       .join(" OR ");
     site.push({
       keyword: `"${nap.name}" (${sites})`,
+      fallback: `${nap.name} (${sites})`,
       depth: SITE_DEPTH,
       portals: chunk,
     });
@@ -310,7 +317,7 @@ export async function scanListings(
     keyword: string;
     depth: number;
     fallback?: string;
-  }): Promise<SerpLiveItem[]> => {
+  }): Promise<{ items: SerpLiveItem[]; failed: boolean }> => {
     try {
       const { items, partial } = await client.serp.listing({
         keyword: query.keyword,
@@ -320,7 +327,7 @@ export async function scanListings(
       });
       if (partial)
         searchNotes.push({ keyword: query.keyword, status: "partial" });
-      return items;
+      return { items, failed: false };
     } catch (error) {
       searchNotes.push({
         keyword: query.keyword,
@@ -331,24 +338,27 @@ export async function scanListings(
       // looser spelling once.
       if (query.fallback)
         return search({ keyword: query.fallback, depth: query.depth });
-      return [];
+      return { items: [], failed: true };
     }
   };
 
   const { broad, site } = plannedQueries(input.nap, portals);
   // One search after the other: throttled on purpose, never a burst.
   const results: SerpLiveItem[] = [];
-  for (const query of broad) results.push(...(await search(query)));
+  for (const query of broad) results.push(...(await search(query)).items);
   const seen = results
     .filter((item) => item.url && mentionsBusiness(item, input.nap))
     .map((item) => item.url ?? "");
   const missing = (portal: ListingPortal) =>
     !seen.some((url) => belongsTo(url, portal));
   let searches = broad.length;
+  const unchecked = new Set<string>();
   for (const query of site) {
     if (!query.portals.some(missing)) continue;
-    results.push(...(await search(query)));
+    const { items, failed } = await search(query);
+    results.push(...items);
     searches++;
+    if (failed) for (const portal of query.portals) unchecked.add(portal.id);
   }
 
   const relevant = results.filter(
@@ -379,7 +389,9 @@ export async function scanListings(
     );
     const status: Status =
       entries.length === 0
-        ? "not_found"
+        ? unchecked.has(portal.id)
+          ? "not_checked"
+          : "not_found"
         : entries.length > 1
           ? "duplicate"
           : mismatches.length > 0
@@ -446,6 +458,7 @@ export async function scanListings(
       duplicate: rows.filter((r) => r.status === "duplicate").length,
       unverified: rows.filter((r) => r.status === "unverified").length,
       notFound: rows.filter((r) => r.status === "not_found").length,
+      notChecked: rows.filter((r) => r.status === "not_checked").length,
     },
     rows,
     otherSites,

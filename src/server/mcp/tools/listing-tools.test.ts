@@ -130,6 +130,24 @@ describe("scan_listings", () => {
     });
   });
 
+  it("marks portals as not checked when their site search fails", async () => {
+    mocks.live.mockRejectedValue(new Error("Internal Server Error"));
+    const result = await scanListingsTool.handler(
+      { projectId: "project_1", nap, maxCostUsd: 5 },
+      makeToolContext(),
+    );
+    const { scan } = z
+      .object({
+        scan: z.object({
+          rows: z.array(z.object({ status: z.string() })),
+          summary: z.object({ notFound: z.number(), notChecked: z.number() }),
+        }),
+      })
+      .parse(result.structuredContent);
+    expect(scan.summary.notFound).toBe(0);
+    expect(scan.summary.notChecked).toBe(scan.rows.length);
+  });
+
   it("returns the estimate without searching when no budget is approved", async () => {
     const result = await scanListingsTool.handler(
       { projectId: "project_1", nap },
