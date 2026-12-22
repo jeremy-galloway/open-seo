@@ -235,14 +235,14 @@ export function estimateListingScan(
  * The business to check: what the caller gave, completed from the website.
  * A field the caller passed always wins over what the site says.
  */
-export async function resolveNap(input: NapInput, fetcher?: typeof fetch) {
+export async function resolveNap(input: NapInput) {
   const given: NapInput = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined),
   );
   const wanted = ["name", "street", "postalCode", "city", "phone"] as const;
   const needsSite = wanted.some((field) => !given[field]);
   if (!needsSite || !given.website) return finishNap(given, [], []);
-  const { found, pagesRead } = await readSiteNap(given.website, fetcher);
+  const { found, pagesRead } = await readSiteNap(given.website);
   const fromSite = wanted.filter((field) => !given[field] && found[field]);
   const merged: NapInput = { ...given };
   for (const field of fromSite) merged[field] = found[field];

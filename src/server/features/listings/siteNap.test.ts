@@ -1,6 +1,13 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { streetKey, streetsIn, streetWithoutUnit } from "./napPatterns";
-import { normalizeWebsite, parsePage, readSiteNap } from "./siteNap";
+import { parsePage, readSiteNap } from "./siteNap";
+
+const mocks = vi.hoisted(() => ({ fetchText: vi.fn() }));
+vi.mock("@/server/lib/scrape", () => ({ fetchText: mocks.fetchText }));
+vi.mock("@/server/lib/audit/url-policy", () => ({
+  normalizeAndValidateStartUrl: async (url: string) =>
+    url.startsWith("http") ? url : `https://${url}`,
+}));
 
 const jsonLdPage = `<html><head><title>Magic City Plumbing | Hoover</title>
 <script type="application/ld+json">{"@context":"https://schema.org","@type":"Plumber","name":"Magic City Plumbing","telephone":"(205) 555-0142","address":{"@type":"PostalAddress","streetAddress":"100 Chase Park S #128","addressLocality":"Hoover","addressRegion":"AL","postalCode":"35244"}}</script>
@@ -44,57 +51,25 @@ describe("parsePage", () => {
   });
 });
 
-describe("normalizeWebsite", () => {
-  it("adds https and refuses private hosts", () => {
-    expect(normalizeWebsite("example.com").toString()).toBe(
-      "https://example.com/",
-    );
-    expect(() => normalizeWebsite("http://localhost:3002")).toThrow();
-    expect(() => normalizeWebsite("http://192.168.1.5/x")).toThrow();
-    expect(() => normalizeWebsite("intranet")).toThrow();
-  });
-});
-
-const servePages = (pages: Record<string, string>, fallback: string) => {
-  const calls: string[] = [];
-  const fetcher: typeof fetch = (input) => {
-    const url =
-      typeof input === "string"
-        ? input
-        : input instanceof URL
-          ? input.href
-          : input.url;
-    calls.push(url);
-    return Promise.resolve(
-      new Response(pages[new URL(url).pathname] ?? fallback, {
-        headers: { "content-type": "text/html" },
-      }),
-    );
-  };
-  return { fetcher, calls };
-};
+const servePages = (pages: Record<string, string>, fallback: string) =>
+  mocks.fetchText.mockImplementation(
+    async (url: string) => pages[new URL(url).pathname] ?? fallback,
+  );
 
 describe("readSiteNap", () => {
   it("stops after the home page when everything is found", async () => {
-    const { fetcher, calls } = servePages({}, jsonLdPage);
+    servePages({}, jsonLdPage);
     const { found, pagesRead } = await readSiteNap(
       "https://magiccityplumbing.com",
-      fetcher,
     );
     expect(found.name).toBe("Magic City Plumbing");
     expect(pagesRead).toHaveLength(1);
-    expect(calls).toHaveLength(1);
+    expect(mocks.fetchText).toHaveBeenCalledTimes(1);
   });
 
   it("reads a contact page when the home page lacks the address", async () => {
-    const { fetcher } = servePages(
-      { "/contact": textPage },
-      "<title>Acme</title>",
-    );
-    const { found, pagesRead } = await readSiteNap(
-      "https://acme.example",
-      fetcher,
-    );
+    servePages({ "/contact": textPage }, "<title>Acme</title>");
+    const { found, pagesRead } = await readSiteNap("https://acme.example");
     expect(found.street).toBe("4200 Valleydale Road");
     expect(pagesRead.length).toBeGreaterThan(1);
   });
