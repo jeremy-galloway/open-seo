@@ -36,6 +36,7 @@ const DEFAULT_LANGUAGE_CODE = "en";
 const BROAD_DEPTH = 50;
 const PHONE_DEPTH = 30;
 const SITE_DEPTH = 20;
+const RETRY_DELAY_MS = 1500;
 /** Portals per `site:` search; keeps the query well under Google's 32 words. */
 const SITES_PER_QUERY = 6;
 
@@ -313,33 +314,45 @@ export async function scanListings(
     status: "partial" | "failed";
     message?: string;
   }[] = [];
+  const attempt = async (keyword: string, depth: number) => {
+    try {
+      const { items, partial } = await client.serp.listing({
+        keyword,
+        depth,
+        locationCode: input.locationCode,
+        languageCode: input.languageCode,
+      });
+      if (partial) searchNotes.push({ keyword, status: "partial" });
+      return { items, error: null };
+    } catch (error) {
+      return {
+        items: [],
+        error: error instanceof Error ? error.message : String(error),
+      };
+    }
+  };
   const search = async (query: {
     keyword: string;
     depth: number;
     fallback?: string;
   }): Promise<{ items: SerpLiveItem[]; failed: boolean }> => {
-    try {
-      const { items, partial } = await client.serp.listing({
-        keyword: query.keyword,
-        depth: query.depth,
-        locationCode: input.locationCode,
-        languageCode: input.languageCode,
-      });
-      if (partial)
-        searchNotes.push({ keyword: query.keyword, status: "partial" });
-      return { items, failed: false };
-    } catch (error) {
+    let result = await attempt(query.keyword, query.depth);
+    // The provider's "Internal SE Server Error" often clears by itself: pause
+    // and retry once, then try the looser spelling (some exact-phrase queries
+    // fail every time).
+    if (result.error) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+      result = await attempt(query.keyword, query.depth);
+    }
+    if (result.error && query.fallback)
+      result = await attempt(query.fallback, query.depth);
+    if (result.error)
       searchNotes.push({
         keyword: query.keyword,
         status: "failed",
-        message: error instanceof Error ? error.message : String(error),
+        message: result.error,
       });
-      // Some exact-phrase queries fail on the provider every time: try the
-      // looser spelling once.
-      if (query.fallback)
-        return search({ keyword: query.fallback, depth: query.depth });
-      return { items: [], failed: true };
-    }
+    return { items: result.items, failed: result.error !== null };
   };
 
   const { broad, site } = plannedQueries(input.nap, portals);

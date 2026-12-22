@@ -120,10 +120,14 @@ describe("scan_listings", () => {
 
   it("marks portals as not checked when their site search fails", async () => {
     mocks.live.mockRejectedValue(new Error("Internal Server Error"));
-    const result = await scanListingsTool.handler(
+    vi.useFakeTimers();
+    const pending = scanListingsTool.handler(
       { projectId: "project_1", nap, maxCostUsd: 5 },
       makeToolContext(),
     );
+    await vi.runAllTimersAsync();
+    const result = await pending;
+    vi.useRealTimers();
     const { scan } = z
       .object({
         scan: z.object({
@@ -134,6 +138,31 @@ describe("scan_listings", () => {
       .parse(result.structuredContent);
     expect(scan.summary.notFound).toBe(0);
     expect(scan.summary.notChecked).toBe(scan.rows.length);
+  });
+
+  it("retries a search that fails once instead of giving up on it", async () => {
+    mocks.live.mockRejectedValueOnce(new Error("Internal SE Server Error"));
+    vi.useFakeTimers();
+    const pending = scanListingsTool.handler(
+      { projectId: "project_1", nap, maxCostUsd: 5 },
+      makeToolContext(),
+    );
+    await vi.runAllTimersAsync();
+    const result = await pending;
+    vi.useRealTimers();
+    const { scan } = z
+      .object({
+        scan: z.object({
+          searchNotes: z.array(
+            z.object({ keyword: z.string(), status: z.string() }),
+          ),
+        }),
+      })
+      .parse(result.structuredContent);
+    const failed = scan.searchNotes
+      .filter((note) => note.status === "failed")
+      .map((note) => note.keyword);
+    expect(failed).not.toContain('"Magic City Plumbing" Hoover');
   });
 
   it("returns the estimate without searching when no budget is approved", async () => {
