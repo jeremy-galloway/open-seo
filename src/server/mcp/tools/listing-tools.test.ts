@@ -25,6 +25,23 @@ vi.mock("@/server/lib/dataforseo", () => ({
   createDataforseoClient: () => ({ serp: { listing: mocks.live } }),
 }));
 
+const servePages = (pages: Record<string, string>, fallback: string) => {
+  const serve: typeof fetch = (input) => {
+    const url =
+      typeof input === "string"
+        ? input
+        : input instanceof URL
+          ? input.href
+          : input.url;
+    return Promise.resolve(
+      new Response(pages[new URL(url).pathname] ?? fallback, {
+        headers: { "content-type": "text/html" },
+      }),
+    );
+  };
+  return serve;
+};
+
 const nap = {
   name: "Magic City Plumbing",
   street: "100 Chase Park S #128",
@@ -162,6 +179,67 @@ describe("scan_listings", () => {
     expect(plain).not.toContain("alabamahvacdirectory");
     expect(plain).toContain("yelp");
     expect(await ids(["real-estate"])).toContain("zillow");
+  });
+
+  it("starts from the website alone, reads the rest and asks for confirmation", async () => {
+    const page = `<title>Magic City Plumbing</title><script type="application/ld+json">{"@type":"Plumber","name":"Magic City Plumbing","telephone":"(205) 555-0142","address":{"streetAddress":"100 Chase Park S","addressLocality":"Hoover","postalCode":"35244"}}</script>`;
+    vi.stubGlobal("fetch", servePages({}, page));
+    try {
+      const result = await scanListingsTool.handler(
+        {
+          projectId: "project_1",
+          nap: { website: "https://magiccityplumbing.com" },
+        },
+        makeToolContext(),
+      );
+      expect(mocks.live).not.toHaveBeenCalled();
+      const out = z
+        .object({
+          nap: z.object({
+            name: z.string(),
+            phone: z.string(),
+            street: z.string(),
+          }),
+          readFromSite: z.array(z.string()),
+        })
+        .parse(result.structuredContent);
+      expect(out.nap).toMatchObject({
+        name: "Magic City Plumbing",
+        phone: "(205) 555-0142",
+        street: "100 Chase Park S",
+      });
+      expect(out.readFromSite).toEqual(
+        expect.arrayContaining(["name", "street", "phone"]),
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("compares only the fields it has when street and phone are unknown", async () => {
+    const result = await scanListingsTool.handler(
+      {
+        projectId: "project_1",
+        nap: { name: "Magic City Plumbing", city: "Hoover" },
+        maxCostUsd: 5,
+      },
+      makeToolContext(),
+    );
+    const { scan } = z
+      .object({
+        scan: z.object({
+          rows: z.array(z.object({ portalId: z.string(), status: z.string() })),
+        }),
+      })
+      .parse(result.structuredContent);
+    // No phone: no search by phone number.
+    const keywords = mocks.live.mock.calls.map(
+      ([arg]) => z.object({ keyword: z.string() }).parse(arg).keyword,
+    );
+    expect(keywords.some((keyword) => keyword.startsWith('"(205)'))).toBe(
+      false,
+    );
+    expect(scan.rows.length).toBeGreaterThan(0);
   });
 
   it("finds wrong data, duplicates, old sites and unlisted portals", async () => {
