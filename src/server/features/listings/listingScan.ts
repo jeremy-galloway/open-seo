@@ -174,8 +174,11 @@ function mentionsBusiness(item: SerpLiveItem, nap: Nap) {
     const streetOnNap = streetKey(streetWithoutUnit(nap.street));
     if (streetsIn(text).map(streetKey).includes(streetOnNap)) return true;
   }
+  // The name alone must head the page: search pages, category pages and
+  // property listings only mention it in their snippet or query string.
+  if (!compact(item.title ?? "").includes(compact(nap.name))) return false;
+  if (item.url?.includes("?")) return false;
   const flat = compact(text);
-  if (!flat.includes(compact(nap.name))) return false;
   const zip = nap.postalCode?.slice(0, 5);
   if (!nap.city && !zip) return true;
   return (

@@ -98,6 +98,16 @@ describe("scan_listings", () => {
                   "Plumbing in Hoover, AL",
                 ),
                 organic(
+                  "https://www.yelp.com/search?find_desc=Magic+City+Plumbing&find_loc=Hoover",
+                  "Top 10 Best Magic City Plumbing near Hoover, AL",
+                  "Yelp search results",
+                ),
+                organic(
+                  "https://www.mapquest.com/hoover/35244",
+                  "Plumbers in Hoover, AL",
+                  "Listed by Magic City Plumbing, Hoover, AL 35244",
+                ),
+                organic(
                   "https://nextdoor.com/pages/magic-city-plumbing-dallas",
                   "Magic City Plumbing",
                   "Dallas, TX",
@@ -353,7 +363,9 @@ describe("scan_listings", () => {
       // The google.com/search result must not count as a second entry.
       status: "unverified",
     });
+    // A search page, and a page that only mentions the name in its snippet.
     expect(byPortal.yelp).toMatchObject({ status: "not_found" });
+    expect(byPortal.mapquest).toMatchObject({ status: "not_found" });
     // Same name, other city: not this business.
     expect(byPortal.nextdoor).toMatchObject({ status: "not_found" });
     expect(scan.otherSites).toEqual([
