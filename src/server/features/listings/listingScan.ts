@@ -38,6 +38,13 @@ const PHONE_DEPTH = 30;
 const SITE_DEPTH = 20;
 /** Portals per `site:` search; keeps the query well under Google's 32 words. */
 const SITES_PER_QUERY = 6;
+/** Provider errors that are worth one more try after a short wait. */
+const TRANSIENT_ERROR =
+  /internal|server error|timeout|timed out|unavailable|5\d\d/i;
+const RETRY_WAIT_MS = 4000;
+/** At most this many extra attempts per scan, whatever fails. */
+const MAX_RETRIES = 4;
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /**
  * What the caller knows about the business. Only the website is needed: the
@@ -313,27 +320,54 @@ export async function scanListings(
     status: "partial" | "failed";
     message?: string;
   }[] = [];
+  // Dollars spent on searches that came back. A search that errors out is
+  // not counted (DataForSEO bills finished tasks), so retries after a provider
+  // error stay inside the approved cap: none starts if it could pass it.
+  let spentUsd = 0;
+  let retriesLeft = MAX_RETRIES;
+  const market = {
+    locationCode: input.locationCode,
+    languageCode: input.languageCode,
+  };
   const search = async (query: {
     keyword: string;
     depth: number;
     fallback?: string;
   }): Promise<{ items: SerpLiveItem[]; failed: boolean }> => {
+    const cost = usdFor(query, market);
+    if (spentUsd + cost > input.maxCostUsd) {
+      searchNotes.push({
+        keyword: query.keyword,
+        status: "failed",
+        message: "skipped: it would pass the approved cost cap",
+      });
+      return { items: [], failed: true };
+    }
     try {
       const { items, partial } = await client.serp.listing({
         keyword: query.keyword,
         depth: query.depth,
-        locationCode: input.locationCode,
-        languageCode: input.languageCode,
+        ...market,
       });
+      spentUsd += cost;
       if (partial)
         searchNotes.push({ keyword: query.keyword, status: "partial" });
       return { items, failed: false };
     } catch (error) {
-      searchNotes.push({
-        keyword: query.keyword,
-        status: "failed",
-        message: error instanceof Error ? error.message : String(error),
-      });
+      const message = error instanceof Error ? error.message : String(error);
+      // Provider-side errors are often momentary: wait, then try the same
+      // search once more before changing its spelling.
+      if (TRANSIENT_ERROR.test(message) && retriesLeft > 0) {
+        retriesLeft--;
+        await sleep(RETRY_WAIT_MS);
+        const again = await search({ ...query, fallback: undefined });
+        if (!again.failed) return again;
+        // The retry already noted the failure; only the looser spelling is left.
+        if (query.fallback)
+          return search({ keyword: query.fallback, depth: query.depth });
+        return again;
+      }
+      searchNotes.push({ keyword: query.keyword, status: "failed", message });
       // Some exact-phrase queries fail on the provider every time: try the
       // looser spelling once.
       if (query.fallback)
