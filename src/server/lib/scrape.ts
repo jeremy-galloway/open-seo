@@ -58,7 +58,7 @@ export async function readBoundedText(
  * edge, bot protection). Its credits are added to `contextUsage` for the caller
  * to bill. A missing page (404/410) is not retried there.
  */
-async function fetchText(
+export async function fetchText(
   url: string,
   contextUsage?: RenderUsage,
 ): Promise<string | null> {
