@@ -55,6 +55,7 @@ const STATUS_LABEL: Record<string, string> = {
   duplicate: "DUPLICATE",
   unverified: "found, not verifiable from Google",
   not_found: "not found",
+  not_checked: "NOT CHECKED (its search failed)",
 };
 
 export const listListingPortalsTool = {
@@ -222,19 +223,27 @@ function describeNap(
 }
 
 function renderScan(scan: Awaited<ReturnType<typeof scanListings>>) {
-  const found = scan.rows.filter((row) => row.status !== "not_found");
+  const found = scan.rows.filter(
+    (row) => row.status !== "not_found" && row.status !== "not_checked",
+  );
+  const unchecked = scan.rows.filter((row) => row.status === "not_checked");
   return [
-    `Listing scan ${scan.scanId} (${scan.searches} searches): ${scan.summary.correct} correct, ${scan.summary.deviating} deviating, ${scan.summary.duplicate} duplicate, ${scan.summary.unverified} not verifiable, ${scan.summary.notFound} not found.`,
+    `Listing scan ${scan.scanId} (${scan.searches} searches): ${scan.summary.correct} correct, ${scan.summary.deviating} deviating, ${scan.summary.duplicate} duplicate, ${scan.summary.unverified} not verifiable, ${scan.summary.notFound} not found${scan.summary.notChecked > 0 ? `, ${scan.summary.notChecked} NOT CHECKED because their search failed` : ""}.`,
     ...found.map(
       (row) =>
         `- ${row.portal}: ${STATUS_LABEL[row.status]}${row.mismatches.length > 0 ? ` (${row.mismatches.join(", ")})` : ""} · ${row.entries.map((entry) => entry.url).join(" , ")}`,
     ),
+    ...(unchecked.length > 0
+      ? [
+          `Not checked, run the scan again: ${unchecked.map((row) => row.portal).join(", ")}`,
+        ]
+      : []),
     ...(scan.otherSites.length > 0
       ? [`Other websites with the business name: ${scan.otherSites.join(", ")}`]
       : []),
     ...scan.searchNotes.map(
       (note) =>
-        `Note: search ${note.keyword} ${note.status === "partial" ? "returned only part of its pages" : `failed (${note.message ?? "unknown error"})`}; portals it would have found may show as not found.`,
+        `Note: search ${note.keyword} ${note.status === "partial" ? "returned only part of its pages" : `failed (${note.message ?? "unknown error"})`}; its portals show as not checked, not as not found.`,
     ),
     ...(scan.unlistedHosts.length > 0
       ? [

@@ -2,7 +2,8 @@
 // listing scan can start from the website alone. Only the business's own
 // pages are fetched (home page, then a contact or about page if a field is
 // still missing), never any portal.
-import { AppError } from "@/server/lib/errors";
+import { normalizeAndValidateStartUrl } from "@/server/lib/audit/url-policy";
+import { fetchText } from "@/server/lib/scrape";
 import {
   PHONE_PATTERN,
   STREET_PATTERN,
@@ -27,8 +28,6 @@ const FIELDS: SiteNapField[] = [
   "phone",
 ];
 
-const MAX_BYTES = 600_000;
-const FETCH_TIMEOUT_MS = 8000;
 const EXTRA_PATHS = ["/contact", "/contact-us", "/about", "/about-us"];
 const MAX_EXTRA_PAGES = 3;
 
@@ -150,65 +149,17 @@ const merge = (into: SiteNap, from: SiteNap) => {
 
 const missing = (nap: SiteNap) => FIELDS.filter((field) => !nap[field]);
 
-/** Rejects non-web schemes and hosts that point at this machine or a LAN. */
-export function normalizeWebsite(website: string) {
-  const withScheme = /^https?:\/\//i.test(website)
-    ? website
-    : `https://${website}`;
-  let url: URL;
-  try {
-    url = new URL(withScheme);
-  } catch {
-    throw new AppError("VALIDATION_ERROR", `Not a website address: ${website}`);
-  }
-  const host = url.hostname.toLowerCase();
-  const privateHost =
-    host === "localhost" ||
-    host.endsWith(".local") ||
-    host.endsWith(".internal") ||
-    host === "[::1]" ||
-    /^(127|10|0)\./.test(host) ||
-    host.startsWith("192.168.") ||
-    host.startsWith("169.254.") ||
-    /^172\.(1[6-9]|2\d|3[01])\./.test(host) ||
-    !host.includes(".");
-  if (privateHost)
-    throw new AppError(
-      "VALIDATION_ERROR",
-      "The website must be a public address.",
-    );
-  return url;
-}
-
-async function fetchHtml(url: string, fetcher: typeof fetch) {
-  try {
-    const response = await fetcher(url, {
-      redirect: "follow",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
-      headers: { "user-agent": "OpenSEO-listing-check", accept: "text/html" },
-    });
-    if (!response.ok) return null;
-    if (!(response.headers.get("content-type") ?? "").includes("html"))
-      return null;
-    return (await response.text()).slice(0, MAX_BYTES);
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Reads the website's home page and, while name, address or phone is still
  * missing, up to three contact or about pages on the same site.
  */
-export async function readSiteNap(
-  website: string,
-  fetcher: typeof fetch = fetch,
-) {
-  const home = normalizeWebsite(website);
+export async function readSiteNap(website: string) {
+  // Validates the host (SSRF guard); fetchText re-validates every redirect hop.
+  const home = new URL(await normalizeAndValidateStartUrl(website));
   const found: SiteNap = {};
   const pagesRead: string[] = [];
   const read = async (url: string) => {
-    const html = await fetchHtml(url, fetcher);
+    const html = await fetchText(url);
     if (html === null) return;
     pagesRead.push(url);
     merge(found, compact(parsePage(html)));
