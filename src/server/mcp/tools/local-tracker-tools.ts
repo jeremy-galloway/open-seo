@@ -39,7 +39,10 @@ export const listLocalTrackersTool = {
     },
   },
   handler: withMcpProjectAuth(async (args: { projectId: string }, context) => {
-    const trackers = await LocalSeoService.listTrackers(args.projectId);
+    const trackers = await LocalSeoService.listTrackers({
+      projectId: args.projectId,
+      userId: context.auth.userId,
+    });
     return mcpResponse({
       text:
         trackers.length === 0
@@ -176,7 +179,7 @@ export const getLocalTrackerTool = {
   handler: withMcpProjectAuth(
     async (args: { projectId: string; trackerId: string }, context) => {
       const state = await LocalSeoService.getTracker(
-        args.projectId,
+        { projectId: args.projectId, userId: context.auth.userId },
         args.trackerId,
       );
       const keywordById = new Map(

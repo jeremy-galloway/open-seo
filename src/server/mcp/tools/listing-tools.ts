@@ -11,7 +11,6 @@ import {
   DEFAULT_PORTAL_GROUPS,
   INDUSTRY_PORTAL_GROUPS,
   LISTING_PORTALS,
-  type ListingPortalGroup,
 } from "@/server/features/listings/portals";
 import { buildProjectMeta } from "@/server/mcp/context";
 import { mcpResponse } from "@/server/mcp/formatters";
@@ -165,7 +164,7 @@ export const scanListingsTool = {
           locationCode: context.project.locationCode,
           languageCode: context.project.languageCode,
         },
-        args.groups as ListingPortalGroup[] | undefined,
+        args.groups,
       );
       return mcpResponse({
         text: [
@@ -181,7 +180,7 @@ export const scanListingsTool = {
         projectId: args.projectId,
         nap,
         extraPortals,
-        groups: args.groups as ListingPortalGroup[] | undefined,
+        groups: args.groups,
         maxCostUsd: args.maxCostUsd,
         locationCode: context.project.locationCode,
         languageCode: context.project.languageCode,
