@@ -169,9 +169,10 @@ async function getTrackedPositions(
     for (const row of results.rows) {
       const best = [row.mobile?.position, row.desktop?.position]
         .filter((position) => position != null)
-        .reduce<
-          number | null
-        >((min, position) => (min == null ? position : Math.min(min, position)), null);
+        .reduce<number | null>(
+          (min, position) => (min == null ? position : Math.min(min, position)),
+          null,
+        );
       if (best == null) continue;
       const key = row.keyword.toLowerCase();
       positions.set(key, Math.min(positions.get(key) ?? best, best));

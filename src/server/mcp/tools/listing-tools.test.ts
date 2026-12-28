@@ -47,6 +47,29 @@ const organic = (url: string, title: string, description: string) => ({
   description,
 });
 
+async function estimateScan(groups?: ListingPortalGroup[]) {
+  const result = await scanListingsTool.handler(
+    { projectId: "project_1", nap, groups },
+    makeToolContext(),
+  );
+  return z
+    .object({ estimate: z.object({ portals: z.number() }) })
+    .parse(result.structuredContent).estimate.portals;
+}
+
+async function ids(groups?: ListingPortalGroup[]) {
+  const result = await scanListingsTool.handler(
+    { projectId: "project_1", nap, maxCostUsd: 5, groups },
+    makeToolContext(),
+  );
+  const { scan } = z
+    .object({
+      scan: z.object({ rows: z.array(z.object({ portalId: z.string() })) }),
+    })
+    .parse(result.structuredContent);
+  return scan.rows.map((row) => row.portalId);
+}
+
 describe("scan_listings", () => {
   beforeEach(() => {
     mocks.getAccessibleProject.mockResolvedValue({
@@ -160,39 +183,24 @@ describe("scan_listings", () => {
   });
 
   it("leaves industry portals out of the estimate unless their group is asked for", async () => {
-    const estimate = async (groups?: ListingPortalGroup[]) => {
-      const result = await scanListingsTool.handler(
-        { projectId: "project_1", nap, groups },
-        makeToolContext(),
-      );
-      return z
-        .object({ estimate: z.object({ portals: z.number() }) })
-        .parse(result.structuredContent).estimate.portals;
-    };
-    const universal = await estimate();
+    const universal = await estimateScan();
     expect(universal).toBe(
-      await estimate(["core", "trust", "directory", "reviews"]),
+      await estimateScan(["core", "trust", "directory", "reviews"]),
     );
-    expect(await estimate(["real-estate"])).toBe(5);
+    expect(await estimateScan(["real-estate"])).toBe(5);
     expect(
-      await estimate(["core", "trust", "directory", "reviews", "real-estate"]),
+      await estimateScan([
+        "core",
+        "trust",
+        "directory",
+        "reviews",
+        "real-estate",
+      ]),
     ).toBe(universal + 5);
-    expect(await estimate(["home-services"])).toBe(7);
+    expect(await estimateScan(["home-services"])).toBe(7);
   });
 
   it("does not scan Zillow or Angi for a plain scan, but does when asked", async () => {
-    const ids = async (groups?: ListingPortalGroup[]) => {
-      const result = await scanListingsTool.handler(
-        { projectId: "project_1", nap, maxCostUsd: 5, groups },
-        makeToolContext(),
-      );
-      const { scan } = z
-        .object({
-          scan: z.object({ rows: z.array(z.object({ portalId: z.string() })) }),
-        })
-        .parse(result.structuredContent);
-      return scan.rows.map((row) => row.portalId);
-    };
     const plain = await ids();
     expect(plain).not.toContain("zillow");
     expect(plain).not.toContain("angi");
